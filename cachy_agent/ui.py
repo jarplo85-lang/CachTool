@@ -15,8 +15,6 @@ import time
 _NO_COLOR = os.environ.get("NO_COLOR") is not None
 _FORCE = bool(os.environ.get("FORCE_COLOR"))
 COLOR = (sys.stdout.isatty() or _FORCE) and not _NO_COLOR
-# Плавные анимации: только в настоящем терминале и без NO_COLOR.
-# Отключаются переменной CACHY_AGENT_NO_ANIM=1.
 ANIM = (
     COLOR
     and sys.stdout.isatty()
@@ -32,7 +30,6 @@ _TRUE = COLOR and (
 
 _ANSI_RE = re.compile(r"\033\[[0-9;]*m")
 
-# имя → (r,g,b для truecolor, номер для 256 цветов)
 _PALETTE = {
     "accent": ("125;211;252", 117),
     "violet": ("196;181;253", 141),
@@ -99,7 +96,6 @@ def error(text):
     return _fg("error", text)
 
 
-# Старые имена для совместимости.
 def cyan(text):
     return accent(text)
 
@@ -133,7 +129,6 @@ def term_width(default=68):
 
 
 def _fit(text, width):
-    """Обрезать строку до width видимых символов, добавив многоточие."""
     if width <= 0:
         return ""
     if len(text) <= width:
@@ -148,7 +143,6 @@ def _pad_styled(styled, width):
 
 
 def short_path(path):
-    """Сократить домашнюю папку до ~."""
     text = str(path)
     home = os.path.expanduser("~")
     if home and home != "~" and (text == home or text.startswith(home + os.sep)):
@@ -157,7 +151,6 @@ def short_path(path):
 
 
 def badge(text, kind="accent"):
-    """Цветная плашка: текст с фоном, читается в любом терминале."""
     if not COLOR:
         return f"[{text}]"
     rgb, idx = _PALETTE.get(kind, _PALETTE["accent"])
@@ -167,7 +160,6 @@ def badge(text, kind="accent"):
 
 
 def _reveal(lines, delay=0.03):
-    """Плавно показать строки одну за другой (без анимации — сразу)."""
     if not ANIM:
         print("\n".join(lines))
         return
@@ -178,16 +170,12 @@ def _reveal(lines, delay=0.03):
 
 
 def banner(version, model, root, mode, sudo_saved):
-    """Приветственная рамка с основными настройками сессии.
-
-    mode — "user", "auto" или "game" (можно передать True — тогда auto).
-    """
     if mode is True:
         mode = "auto"
     width = term_width()
     inner = width - 6
-    title_plain = f"◆ cachy-agent v{version}"
-    title = f"{accent('◆')} {bold('cachy-agent')} {muted('v' + str(version))}"
+    title_plain = f"◆ CachTool v{version}"
+    title = f"{accent('◆')} {bold('CachTool')} {muted('v' + str(version))}"
     fill = max(0, width - 7 - len(title_plain))
     lines = []
     lines.append("  " + accent("╭─ ") + title + accent(" " + "─" * fill + "╮"))
@@ -231,7 +219,6 @@ def banner(version, model, root, mode, sudo_saved):
 
 
 def tool_head(name, summary, extra=()):
-    """Строка вызова инструмента и необязательные подробности."""
     first = _fit(summary, max(20, term_width() - 6 - len(name)))
     print(f"  {violet('◆')} {bold(violet(name))} {muted(first)}")
     for line in list(extra)[:30]:
@@ -239,7 +226,6 @@ def tool_head(name, summary, extra=()):
 
 
 def tool_result(text):
-    """Короткая строка результата инструмента для вывода в поток."""
     text = (text or "").strip()
     if not text:
         return "  " + success("↳") + " " + muted("готово")
@@ -251,7 +237,6 @@ def tool_result(text):
 
 
 def confirm_box(description, hint):
-    """Рамка с описанием действия, которое просит подтверждение."""
     width = term_width()
     lines = (description or "").splitlines() or [""]
     print()
@@ -263,7 +248,6 @@ def confirm_box(description, hint):
 
 
 def repl_help():
-    """Красивая справка для интерактивного режима."""
     rows = [
         ("/h, /help", "эта справка"),
         ("/c", "забыть прошлый разговор (как начать с чистого листа)"),
@@ -307,8 +291,6 @@ def repl_help():
 
 
 class Spinner:
-    """Лёгкий спиннер на время ожидания ответа модели."""
-
     FRAMES = "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏"
     COLORS = ("accent", "violet", "pink", "violet")
 
@@ -342,7 +324,6 @@ class Spinner:
             i += 1
 
     def stop(self):
-        """Остановить спиннер и стереть его строку (можно звать много раз)."""
         if self._cleared:
             return
         self._cleared = True
