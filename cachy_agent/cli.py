@@ -331,6 +331,42 @@ def main(argv=None):
         print(ui.success("✓") + " Резервная копия: " + ui.accent(str(dst)))
         return 0
 
+    if argv and argv[0] == "config":
+        from .config import config_path
+        path = config_path()
+        print(ui.muted("Файл настроек: ") + ui.accent(str(path)))
+        editor = os.environ.get("EDITOR") or os.environ.get("VISUAL")
+        if editor and path.exists():
+            os.system(f'{editor} "{path}"')
+        return 0
+
+    if argv and argv[0] == "uninstall":
+        import shutil
+        from .config import config_dir, config_path
+        from pathlib import Path
+        data_dir = Path(os.environ.get("XDG_DATA_HOME", str(Path.home() / ".local/share"))) / "cachy-agent"
+        bin_dir = Path.home() / ".local/bin"
+        fish_conf = Path.home() / ".config/fish/conf.d/cachy-agent.fish"
+        removed = []
+        for item in (data_dir, config_dir(), fish_conf):
+            if item.exists():
+                if item.is_dir():
+                    shutil.rmtree(item, ignore_errors=True)
+                else:
+                    item.unlink(missing_ok=True)
+                removed.append(str(item))
+        for name in ("ca", "cachy-agent"):
+            wrapper = bin_dir / name
+            if wrapper.exists():
+                wrapper.unlink(missing_ok=True)
+                removed.append(str(wrapper))
+        print(ui.success("✓") + " Удалено:")
+        for item in removed:
+            print("    " + ui.dim(item))
+        if not removed:
+            print("    " + ui.dim("ничего не найдено"))
+        return 0
+
     parser = _build_parser()
     args = parser.parse_args(argv)
     cfg = _apply_session_overrides(load_config(), args)
