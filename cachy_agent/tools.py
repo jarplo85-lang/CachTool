@@ -179,6 +179,32 @@ TOOLS = [
     {
         "type": "function",
         "function": {
+            "name": "set_mode",
+            "description": (
+                "Переключить режим работы агента. Режимы: user (ручной — спрашивать "
+                "подтверждение перед действиями), auto (автономный — ИИ делает сам "
+                "и сам исправляет ошибки), game (игровой — как auto, плюс ИИ сам "
+                "открывает игру и играет, пока пользователь не остановит). "
+                "Вызывай, когда пользователь просит переключить режим словами: "
+                "«перейди в автономный», «включи авто», «поиграй», «спрашивай разрешение». "
+                "Не переключай режим без явной просьбы пользователя."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "mode": {
+                        "type": "string",
+                        "enum": ["user", "auto", "game"],
+                        "description": "Новый режим: user, auto или game.",
+                    },
+                },
+                "required": ["mode"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
             "name": "keyboard",
             "description": (
                 "Управление клавиатурой в графическом сеансе. action: type (напечатать текст, параметр text), "
@@ -775,6 +801,33 @@ def fetch_url(agent, args):
         raise ToolError(str(exc))
 
 
+def set_mode(agent, args):
+    raw = args.get("mode") or args.get("value") or ""
+    mode = str(raw).strip().lower()
+    aliases = {
+        "user": "user", "ручной": "user", "ручном": "user",
+        "пользователь": "user", "пользовательский": "user",
+        "manual": "user", "1": "user",
+        "auto": "auto", "авто": "auto", "автономный": "auto",
+        "автономном": "auto", "сам": "auto", "2": "auto",
+        "game": "game", "игра": "game", "игровой": "game",
+        "игру": "game", "играть": "game", "3": "game",
+    }
+    mode = aliases.get(mode, mode)
+    if mode not in ("user", "auto", "game"):
+        raise ToolError("mode должен быть user, auto или game")
+    agent.cfg["mode"] = mode
+    agent.auto_approve = mode in ("auto", "game")
+    agent.refresh_mode()
+    labels = {"user": "ручной", "auto": "автономный", "game": "игровой"}
+    print("  " + ui.success("✓") + " Режим переключён: " + ui.accent(labels[mode]))
+    if mode == "game":
+        print("  " + ui.dim("Остановить игру: Ctrl+C в терминале."))
+    elif mode == "auto":
+        print("  " + ui.dim("ИИ сам разрешает действия. Осторожно!"))
+    return f"Режим переключён на: {labels[mode]} ({mode})."
+
+
 HANDLERS = {
     "run_command": run_command,
     "read_file": read_file,
@@ -785,6 +838,7 @@ HANDLERS = {
     "fetch_url": fetch_url,
     "mouse": mouse,
     "keyboard": keyboard,
+    "set_mode": set_mode,
 }
 
 
