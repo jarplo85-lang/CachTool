@@ -1,0 +1,7 @@
+__pycache__/
+*.pyc
+shots/.freebuff-browser-*
+shots/raw/http.log
+shots/raw/http.pid
+shots/raw/cfg_*/
+shots/raw/*.txt
