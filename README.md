@@ -72,6 +72,7 @@ ca doctor                          # проверить окружение (чт
 ca update                          # обновить до последней версии с GitHub
 ca update --check                  # только проверить, есть ли новая версия
 ca backup                          # сделать резервную копию config.json
+ca backup-games                    # бэкап сохранений игр (Steam, Proton)
 ca config                          # показать путь к config.json (открыть в $EDITOR)
 ca uninstall                       # удалить программу полностью
 ```

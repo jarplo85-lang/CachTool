@@ -332,6 +332,10 @@ def main(argv=None):
         print(ui.success("✓") + " Резервная копия: " + ui.accent(str(dst)))
         return 0
 
+    if argv and argv[0] == "backup-games":
+        from .backup import backup_games
+        return backup_games()
+
     if argv and argv[0] == "config":
         from .config import config_path
         path = config_path()
