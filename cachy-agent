@@ -1,0 +1,4 @@
+#!/usr/bin/env bash
+# Запуск cachy-agent из папки проекта без установки.
+HERE="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)"
+PYTHONPATH="$HERE${PYTHONPATH:+:$PYTHONPATH}" exec python3 -m cachy_agent "$@"
