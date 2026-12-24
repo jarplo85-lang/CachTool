@@ -1,3 +1,5 @@
+"""Диагностика окружения: что установлено, что работает, что чинить."""
+
 import os
 import shutil
 import subprocess
@@ -5,113 +7,125 @@ import sys
 from pathlib import Path
 
 from . import __version__, ui
-from .config import config_dir, config_path, load_config
+from .config import load_config, config_path, needs_api_key
+from .voice import input_ready, tts_ready, _find_whisper, _find_model
 
 
-def _ok(label, detail=""):
-    print("  " + ui.success("✓") + f" {label}" + ("  " + ui.dim(detail) if detail else ""))
+def _line(label, ok, detail=""):
+    mark = ui.success("✓") if ok else ui.warn("✗")
+    text = f"  {mark} {label}"
+    if detail:
+        text += "  " + ui.dim(detail)
+    print(text)
 
 
-def _warn(label, detail=""):
-    print("  " + ui.warn("⚠") + f" {label}" + ("  " + ui.dim(detail) if detail else ""))
-
-
-def _fail(label, detail=""):
-    print("  " + ui.error("✗") + f" {label}" + ("  " + ui.dim(detail) if detail else ""))
-
-
-def _check(label, ok, detail=""):
-    if ok:
-        _ok(label, detail)
-    else:
-        _fail(label, detail)
-    return ok
-
-
-def _which(name):
+def _cmd(name):
     return shutil.which(name)
 
 
 def run_doctor():
-    print()
-    print("  " + ui.bold(ui.accent("CachTool doctor")) + "  " + ui.dim(f"v{__version__}"))
-    print()
-
-    _ok("Python", sys.version.split()[0])
-
     cfg = load_config()
-    _ok("Конфиг", str(config_path()))
-    _ok("Рабочий каталог", str(Path.cwd()))
+    print()
+    print("  " + ui.bold(ui.accent("CachTool")) + ui.muted(f"  v{__version__} — диагностика"))
+    print()
 
-    base_url = cfg.get("base_url", "")
-    _ok("Провайдер", base_url or "не настроен")
-    model = cfg.get("model", "")
-    _ok("Модель", model or "не настроена")
+    # Python
+    py_ok = sys.version_info >= (3, 9)
+    _line("Python 3.9+", py_ok, f"{sys.version.split()[0]}")
 
-    # Ollama
-    ollama = _which("ollama")
-    _check("Ollama", bool(ollama), ollama or "не найден в PATH")
-    if ollama:
+    # Config
+    path = config_path()
+    cfg_ok = path.exists()
+    _line("Файл настроек", cfg_ok, str(path))
+    if cfg_ok:
         try:
-            out = subprocess.run(
-                ["ollama", "list"], capture_output=True, text=True, timeout=10
-            )
-            if out.returncode == 0:
-                models = [line.split()[0] for line in out.stdout.splitlines()[1:] if line.strip()]
-                if model and model in models:
-                    _ok("Модель Ollama", model)
-                elif models:
-                    _warn("Модель Ollama", "установлены: " + ", ".join(models[:5]))
-                else:
-                    _warn("Модель Ollama", "нет загруженных моделей (ollama pull ...)")
-            else:
-                _warn("Ollama list", out.stderr.strip() or "ошибка")
+            import json
+            json.loads(path.read_text(encoding="utf-8"))
+            _line("  config.json читается", True)
         except Exception as exc:
-            _warn("Ollama", str(exc))
+            _line("  config.json читается", False, str(exc))
 
-    # sudo
-    if cfg.get("sudo_password"):
-        _ok("Пароль sudo", "сохранён")
+    # Provider
+    base = cfg.get("base_url", "")
+    local = not needs_api_key(cfg)
+    _line("Провайдер", True, base)
+    if local:
+        ollama = _cmd("ollama")
+        _line("  ollama установлен", bool(ollama), ollama or "sudo pacman -S ollama")
+        # service status
+        try:
+            res = subprocess.run(
+                ["systemctl", "is-active", "ollama"],
+                capture_output=True, text=True, timeout=5,
+            )
+            active = res.stdout.strip() == "active"
+            _line("  служба ollama", active, res.stdout.strip() or "не запущена")
+        except Exception:
+            _line("  служба ollama", False, "systemctl недоступен")
+        # model
+        if ollama:
+            try:
+                res = subprocess.run(
+                    [ollama, "list"], capture_output=True, text=True, timeout=10,
+                )
+                model = cfg.get("model", "")
+                present = model.split(":")[0] in res.stdout
+                _line("  модель в ollama", present, model)
+            except Exception as exc:
+                _line("  модель в ollama", False, str(exc))
     else:
-        _warn("Пароль sudo", "не сохранён (можно сохранить через /s)")
+        key = cfg.get("api_key", "")
+        _line("  API-ключ", bool(key), "задан" if key else "не задан — ca setup")
+        # reachability
+        try:
+            import urllib.request
+            urllib.request.urlopen(base.rstrip("/") + "/models", timeout=5)
+            _line("  сервер отвечает", True)
+        except Exception as exc:
+            _line("  сервер отвечает", False, str(exc)[:60])
 
-    # голос
-    arecord = _which("arecord")
-    espeak = _which("espeak-ng") or _which("espeak")
-    whisper = _which("whisper-cli") or _which("whisper-cpp") or _which("main")
-    _check("Запись звука (arecord)", bool(arecord), arecord or "pacman -S alsa-utils")
-    _check("Озвучка (espeak-ng)", bool(espeak), espeak or "pacman -S espeak-ng")
-    _check("Распознавание (whisper-cli)", bool(whisper), whisper or "paru -S whisper.cpp")
+    # Sudo
+    _line("Пароль sudo сохранён", bool(cfg.get("sudo_password")), "да" if cfg.get("sudo_password") else "нет (ca setup)")
 
-    # модель whisper
-    whisper_model = cfg.get("whisper_model")
-    if whisper_model:
-        _check("Файл модели whisper", Path(whisper_model).exists(), whisper_model)
+    # Voice
+    ready, reason = input_ready(cfg)
+    _line("Голосовой ввод", bool(ready), "" if ready else reason)
+    _line("Озвучка ответов (TTS)", tts_ready(), "espeak-ng/espeak/spd-say")
+    whisper = _find_whisper()
+    _line("  whisper.cpp", bool(whisper), whisper or "paru -S whisper.cpp")
+    model = _find_model(cfg)
+    _line("  модель whisper", bool(model), str(model) if model else "нет файла ggml-*.bin")
+    recorder = None
+    for name in ("arecord", "pw-record", "parecord"):
+        if _cmd(name):
+            recorder = name
+            break
+    _line("  запись звука", bool(recorder), recorder or "sudo pacman -S alsa-utils")
+
+    # Mouse/keyboard tools
+    session = os.environ.get("XDG_SESSION_TYPE", "").lower()
+    if session == "x11":
+        _line("Инструменты X11", bool(_cmd("xdotool")), "xdotool")
     else:
-        data_dir = Path(os.environ.get("XDG_DATA_HOME", str(Path.home() / ".local/share"))) / "cachy-agent" / "whisper"
-        found = list(data_dir.glob("*.bin")) if data_dir.exists() else []
-        if found:
-            _ok("Модель whisper", str(found[0]))
-        else:
-            _warn("Модель whisper", f"не найдена в {data_dir}")
+        _line("wtype (Wayland)", bool(_cmd("wtype")), "sudo pacman -S wtype")
+        _line("ydotool (Wayland)", bool(_cmd("ydotool")), "sudo pacman -S ydotool")
 
-    # мышь/клавиатура
-    for tool in ("ydotool", "wtype", "xdotool"):
-        path = _which(tool)
-        if path:
-            _ok(tool, path)
-    if not any(_which(t) for t in ("ydotool", "wtype", "xdotool")):
-        _warn("Мышь/клавиатура", "не установлены (pacman -S ydotool wtype / xdotool)")
-
-    # интернет
+    # Update check
+    print()
     try:
-        import urllib.request
-        urllib.request.urlopen("https://github.com", timeout=5)
-        _ok("Интернет", "доступен")
-    except Exception:
-        _fail("Интернет", "нет соединения")
+        from .update import fetch_latest_version
+        latest = fetch_latest_version(timeout=4)
+        if latest:
+            if latest == __version__:
+                _line("Версия актуальна", True, latest)
+            else:
+                _line("Доступна новая версия", False, f"{latest} (у тебя {__version__}) — ca update")
+        else:
+            _line("Проверка обновлений", False, "нет интернета")
+    except Exception as exc:
+        _line("Проверка обновлений", False, str(exc)[:60])
 
     print()
-    print("  " + ui.dim("Готово. Если что-то отмечено ✗ — поставь недостающее и запусти снова."))
+    print("  " + ui.muted("Подсказка: ca setup — настроить заново, ca update — обновить."))
     print()
     return 0

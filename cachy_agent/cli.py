@@ -23,10 +23,10 @@ HELP = """Короткие команды в диалоге:
   /a            — ИИ всё делает сам (режим auto)
   /g            — ИИ открывает игру и играет (режим game), стоп — Ctrl+C
   /s            — сохранить пароль администратора (sudo)
-  /г            — включить или выключить озвучку ответов голосом
+  /г            — включить или выключить озвучку ответов
   /q            — выйти
   /m имя        — сменить модель на этот разговор
-  /mode user|auto|game — то же, что /u, /a и /g, длинная запись
+  /mode user|auto|game — то же, что /u, /a и /g
 
 Игра:
   В игровом режиме ИИ сам открывает игру и нажимает клавиши/кликает мышью.
@@ -45,6 +45,7 @@ HELP = """Короткие команды в диалоге:
   ca -C ~/игры/папка "что тут?"   — работать в другой папке
 """
 
+# Короткие псевдонимы: пользователь не любит длинные команды.
 SHORT_COMMANDS = {
     "/h": "/help",
     "/?": "/help",
@@ -343,7 +344,6 @@ def main(argv=None):
     if argv and argv[0] == "uninstall":
         import shutil
         from .config import config_dir, config_path
-        from pathlib import Path
         data_dir = Path(os.environ.get("XDG_DATA_HOME", str(Path.home() / ".local/share"))) / "cachy-agent"
         bin_dir = Path.home() / ".local/bin"
         fish_conf = Path.home() / ".config/fish/conf.d/cachy-agent.fish"

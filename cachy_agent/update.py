@@ -42,7 +42,7 @@ def check_update():
 
 
 def run_update():
-    print("  Скачиваю последнюю версию…")
+    print("  Скачываю последнюю версию…")
     tmp = Path(tempfile.mkdtemp(prefix="cachtool-update-"))
     archive = tmp / "update.tar.gz"
     try:
