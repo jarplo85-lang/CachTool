@@ -10,7 +10,7 @@ from pathlib import Path
 
 from . import __version__, ui
 
-REPO = "jarplo85-lang/cachy-agent"
+REPO = "jarplo85-lang/CachTool"
 ARCHIVE_URL = f"https://github.com/{REPO}/archive/refs/heads/main.tar.gz"
 VERSION_URL = f"https://raw.githubusercontent.com/{REPO}/main/cachy_agent/__init__.py"
 
