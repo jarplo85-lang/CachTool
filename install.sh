@@ -154,7 +154,7 @@ cfg.update({
 })
 cfg.setdefault("max_steps", 30)
 cfg.setdefault("auto_fix_rounds", 3)
-cfg.setdefault("timeout", 120)
+cfg.setdefault("timeout", 600)
 cfg.setdefault("sudo_password", "")
 with open(path, "w", encoding="utf-8") as fh:
     json.dump(cfg, fh, ensure_ascii=False, indent=2)
