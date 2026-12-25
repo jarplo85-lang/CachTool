@@ -1,3 +1,3 @@
 """cachy-agent — ИИ-ассистент для терминала CachyOS."""
 
-__version__ = "1.4.3"
+__version__ = "1.4.4"
