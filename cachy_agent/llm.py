@@ -153,7 +153,13 @@ def chat(cfg, messages, tools, on_text=None, retries=2):
     if "openrouter.ai" in url:
         headers["X-Title"] = "cachy-agent"
 
-    timeout = cfg.get("timeout", 120)
+    try:
+        timeout = int(cfg.get("timeout", 120))
+    except (TypeError, ValueError):
+        timeout = 120
+    if cfg.get("mode") == "game":
+        # В игре видеокарта занята, локальная модель отвечает медленно.
+        timeout = max(timeout, 600)
     last_error = ""
     for attempt in range(retries + 1):
         req = urllib.request.Request(url, data=data, headers=headers, method="POST")
