@@ -497,7 +497,7 @@ def write_file(agent, args):
 
     exists = path.exists()
     preview_lines = content_lines[:15]
-    preview = "\n".join(preview_lines)
+    preview = "\n".join(content_lines[:15])
     if len(content_lines) > 15:
         preview += "\n…"
     action = "Перезаписать" if exists else "Создать"
@@ -641,39 +641,163 @@ def _run_proc(argv, timeout=25):
 
 def _no_ui_hint():
     return (
-        "не найдены инструменты управления графикой. Установи xdotool для X11 "
-        "(sudo pacman -S --noconfirm xdotool) или ydotool и wtype для Wayland "
-        "(sudo pacman -S --noconfirm ydotool wtype). Для ydotool нужен запущенный демон ydotoold."
+        "не найдены инструменты управления графикой. Установи xdotool, wtype и ydotool "
+        "(sudo pacman -S --needed --noconfirm xdotool wtype ydotool) и запусти демон: "
+        "sudo ydotoold --socket-path $XDG_RUNTIME_DIR/.ydotool_socket --socket-perm 0666 &"
     )
+
+
+_SUDO_FAILED = set()
+
+
+def _sudo_password(agent):
+    return (agent.cfg.get("sudo_password") or "").strip()
+
+
+def _sudo_run(agent, argv, timeout=300):
+    """Выполнить команду через sudo с сохранённым паролем."""
+    real_sudo = shutil.which("sudo")
+    if not real_sudo:
+        return 1, "", "sudo не найден"
+    try:
+        proc = subprocess.run(
+            [real_sudo, "-S", "-p", ""] + list(argv),
+            input=_sudo_password(agent) + "\n",
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            errors="replace",
+            timeout=timeout,
+        )
+    except subprocess.TimeoutExpired:
+        return 1, "", "таймаут"
+    except OSError as exc:
+        return 1, "", str(exc)
+    return proc.returncode, (proc.stdout or "").strip(), (proc.stderr or "").strip()
+
+
+def _ensure_program(agent, name):
+    """Поставить программу через pacman в авто/игровом режиме, если её нет."""
+    if shutil.which(name):
+        return True
+    if name in _SUDO_FAILED:
+        return False
+    if not (agent.is_auto() and _sudo_password(agent) and shutil.which("pacman")):
+        return False
+    print("  " + ui.dim(f"Ставлю {name} (pacman)…"))
+    code, out, err = _sudo_run(agent, ["pacman", "-S", "--needed", "--noconfirm", name])
+    if shutil.which(name):
+        return True
+    _SUDO_FAILED.add(name)
+    msg = (err or out).splitlines()
+    print("  " + ui.red(f"↳ Не удалось поставить {name}: {msg[-1] if msg else code}"))
+    return False
+
+
+def _ensure_input_tools(agent):
+    """Поставить недостающие xdotool, wtype, ydotool."""
+    for name in ("xdotool", "wtype", "ydotool"):
+        _ensure_program(agent, name)
+
+
+def _ydotool_socket_path():
+    runtime = os.environ.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}"
+    return Path(runtime) / ".ydotool_socket"
+
+
+def _ensure_ydotoold(agent):
+    """Запустить демон ydotoold, если его сокет не найден."""
+    sock = _ydotool_socket_path()
+    if sock.exists():
+        return True
+    real_sudo = shutil.which("sudo")
+    if not real_sudo or not shutil.which("ydotoold"):
+        return False
+    if not (agent.is_auto() and _sudo_password(agent)):
+        return False
+    print("  " + ui.dim("Запускаю ydotoold…"))
+    try:
+        proc = subprocess.Popen(
+            [
+                real_sudo, "-S", "-p", "", "ydotoold",
+                "--socket-path", str(sock), "--socket-perm", "0666",
+            ],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            text=True,
+            start_new_session=True,
+        )
+    except OSError:
+        return False
+    try:
+        proc.stdin.write(_sudo_password(agent) + "\n")
+        proc.stdin.close()
+    except OSError:
+        pass
+    for _ in range(30):
+        if sock.exists():
+            return True
+        time.sleep(0.1)
+    return sock.exists()
 
 
 GAME_WINDOW_PATTERNS = (
     "Undertale", "UNDERTALE", "DELTARUNE", "Deltarune", "Steam", "steam",
-    "Proton", "wine",
+    "Proton", "wine", "Wine",
 )
 
 
 def _focus_game_window():
-    """Переключить окно игры на передний план (X11, xdotool)."""
-    if not (os.environ.get("DISPLAY") and shutil.which("xdotool")):
+    """Переключить окно игры на передний план (xdotool или kdotool)."""
+    xdo = os.environ.get("DISPLAY") and shutil.which("xdotool")
+    kdotool = shutil.which("kdotool")
+    if not xdo and not kdotool:
         return False
     for pattern in GAME_WINDOW_PATTERNS:
-        code, out, _ = _run_proc(
-            ["xdotool", "search", "--onlyvisible", "--name", pattern]
-        )
-        if code != 0 or not out:
-            continue
-        wid = out.splitlines()[0].strip()
-        code, _, _ = _run_proc(["xdotool", "windowactivate", "--sync", wid], timeout=5)
-        if code == 0:
-            _run_proc(["xdotool", "windowfocus", wid], timeout=5)
-            time.sleep(0.15)
-            return True
+        if xdo:
+            code, out, _ = _run_proc(
+                ["xdotool", "search", "--onlyvisible", "--name", pattern]
+            )
+            if code != 0 or not out:
+                continue
+            wid = out.splitlines()[0].strip()
+            code, _, _ = _run_proc(
+                ["xdotool", "windowactivate", "--sync", wid], timeout=5
+            )
+            if code == 0:
+                _run_proc(["xdotool", "windowfocus", wid], timeout=5)
+                time.sleep(0.15)
+                return True
+        if kdotool:
+            code, out, _ = _run_proc(["kdotool", "search", "--name", pattern])
+            if code != 0 or not out:
+                continue
+            wid = out.splitlines()[0].strip()
+            code, _, _ = _run_proc(["kdotool", "windowactivate", wid], timeout=5)
+            if code == 0:
+                time.sleep(0.15)
+                return True
     return False
 
 
 MOUSE_BUTTONS_XDO = {"left": "1", "middle": "2", "right": "3"}
 MOUSE_BUTTONS_YDO = {"left": "0xC0", "right": "0xC1", "middle": "0xC2"}
+YDOTOOL_MODS = {"ctrl": "29", "shift": "42", "alt": "56", "logo": "125"}
+YDOTOOL_KEYS = {
+    "Return": "28", "Escape": "1", "Tab": "15", "space": "57", "BackSpace": "14",
+    "Delete": "111", "Up": "103", "Down": "108", "Left": "105", "Right": "106",
+    "Home": "102", "End": "107", "Prior": "104", "Next": "109", "Insert": "110",
+    "f1": "59", "f2": "60", "f3": "61", "f4": "62", "f5": "63", "f6": "64",
+    "f7": "65", "f8": "66", "f9": "67", "f10": "68", "f11": "87", "f12": "88",
+    "a": "30", "b": "48", "c": "46", "d": "32", "e": "18", "f": "33",
+    "g": "34", "h": "35", "i": "23", "j": "36", "k": "37", "l": "38",
+    "m": "50", "n": "49", "o": "24", "p": "25", "q": "16", "r": "19",
+    "s": "31", "t": "20", "u": "22", "v": "47", "w": "17", "x": "45",
+    "y": "21", "z": "44",
+    "1": "2", "2": "3", "3": "4", "4": "5", "5": "6", "6": "7",
+    "7": "8", "8": "9", "9": "10", "0": "11",
+}
 
 WTYPE_MODS = {
     "ctrl": "ctrl", "control": "ctrl", "shift": "shift", "alt": "alt",
@@ -694,8 +818,14 @@ def mouse(agent, args):
         amount = int(args.get("amount", 3))
     except (TypeError, ValueError):
         amount = 3
+    if not (
+        shutil.which("xdotool") and shutil.which("wtype") and shutil.which("ydotool")
+    ):
+        _ensure_input_tools(agent)
     use_xdo = bool(os.environ.get("DISPLAY")) and shutil.which("xdotool") is not None
     ydo = shutil.which("ydotool") is not None
+    if not use_xdo and ydo:
+        ydo = _ensure_ydotoold(agent)
 
     if action == "move":
         try:
@@ -753,6 +883,10 @@ def mouse(agent, args):
 
 def keyboard(agent, args):
     action = str(args.get("action") or "").strip().lower()
+    if not (
+        shutil.which("xdotool") and shutil.which("wtype") and shutil.which("ydotool")
+    ):
+        _ensure_input_tools(agent)
     use_xdo = bool(os.environ.get("DISPLAY")) and shutil.which("xdotool") is not None
     wtype_ok = shutil.which("wtype") is not None
     ydo = shutil.which("ydotool") is not None
@@ -792,8 +926,23 @@ def keyboard(agent, args):
             argv += ["-k", key]
             for m in mods:
                 argv += ["-m", m]
+        elif ydo and YDOTOOL_KEYS.get(key) and _ensure_ydotoold(agent):
+            seq = []
+            for m in mods:
+                code = YDOTOOL_MODS.get(m)
+                if not code:
+                    raise ToolError(
+                        f"модификатор {m} не поддерживается; поставь wtype: "
+                        "sudo pacman -S --needed --noconfirm wtype"
+                    )
+                seq.append(f"{code}:1")
+            seq.append(f"{YDOTOOL_KEYS[key]}:1")
+            seq.append(f"{YDOTOOL_KEYS[key]}:0")
+            for m in reversed(mods):
+                seq.append(f"{YDOTOOL_MODS[m]}:0")
+            argv = ["ydotool", "key"] + seq
         else:
-            raise ToolError("для нажатия клавиш в Wayland нужен wtype: sudo pacman -S --noconfirm wtype")
+            raise ToolError(_no_ui_hint())
         desc = f"клавиатура: нажать {keys.strip()}"
     else:
         raise ToolError("action должен быть type или key")
