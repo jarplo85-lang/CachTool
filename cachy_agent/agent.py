@@ -38,7 +38,9 @@ GAME_END_RE = re.compile(
 GAME_RULES = """
 Сейчас включён игровой режим (game).
 - Пользователь попросил тебя поиграть за него. Сам открой игру: если она не запущена — запусти её через run_command в фоне, чтобы команда сразу вернула управление (например: setsid steam -applaunch <id> >/dev/null 2>&1 &), потом подожди несколько секунд (sleep N), пока окно откроется. Как запускать игру — сначала проверь, что установлено (steam, gamemoderun, gamescope), и посмотри ярлыки или .desktop-файлы, не выдумывай.
-- Играй инструментами keyboard и mouse: нажимай клавиши, двигай мышь, кликай. Делай короткие ходы: одно-два действия за шаг.
+- Вызывай инструменты настоящими вызовами (tool calls), а не текстом JSON в ответе. Текст JSON не выполняется.
+- Играй инструментами keyboard и mouse: нажимай клавиши, двигай мышь, кликай. Делай короткие ходы: одно-два действия за шаг. В игре Undertale/DELTARUNE: стрелки — движение, z — подтвердить/выбрать/продолжить сохранение, x — отмена. На экране выбора файла сохранения нажми z, чтобы войти в сохранение.
+- Перед нажатиями в игре переключи окно игры на передний план: xdotool windowactivate $(xdotool search --name Игра) или аналогично. Клавиши уходят в окно, которое сейчас активно.
 - Ты не видишь экран. Если для игры нужно зрение, честно скажи об этом один раз и предложи, что можно делать без зрения: простые нажатия, макросы, повторяющиеся действия по расписанию.
 - Пока игра идёт, не заканчивай ход: продолжай действовать шаг за шагом. Пиши «игра окончена», только когда игра действительно завершилась.
 - Пользователь может остановить тебя в любой момент (Ctrl+C в терминале). Если увидел сообщение об остановке — сразу прекрати и коротко скажи, что успел сделать.
@@ -172,6 +174,41 @@ class Agent:
         return bool(codes) and any(code != "0" for code in codes)
 
     @staticmethod
+    def _text_tool_calls(content):
+        """Найти вызовы инструментов, которые модель написала текстом JSON."""
+        text = content or ""
+        decoder = json.JSONDecoder()
+        calls = []
+        pos = 0
+        while True:
+            start = text.find("{", pos)
+            if start == -1:
+                break
+            try:
+                obj, end = decoder.raw_decode(text, start)
+            except ValueError:
+                pos = start + 1
+                continue
+            pos = end
+            if (
+                isinstance(obj, dict)
+                and isinstance(obj.get("name"), str)
+                and obj["name"] in tools_mod.HANDLERS
+                and "arguments" in obj
+            ):
+                args = obj.get("arguments")
+                if not isinstance(args, str):
+                    args = json.dumps(args if args is not None else {}, ensure_ascii=False)
+                calls.append(
+                    {
+                        "id": f"text_call_{len(calls) + 1}",
+                        "type": "function",
+                        "function": {"name": obj["name"], "arguments": args},
+                    }
+                )
+        return calls
+
+    @staticmethod
     def _preview(result):
         text = (result or "").strip()
         if not text:
@@ -245,6 +282,12 @@ class Agent:
 
             self.messages.append(response)
             calls = response.get("tool_calls") or []
+            if not calls:
+                text_calls = self._text_tool_calls(response.get("content") or "")
+                if text_calls:
+                    # Модель написала вызовы JSON текстом — выполняем их.
+                    calls = text_calls
+                    response["tool_calls"] = calls
             if not calls:
                 if auto and last_failed:
                     if fix_rounds < max_fix_rounds:
