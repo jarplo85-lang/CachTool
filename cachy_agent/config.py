@@ -24,7 +24,7 @@ DEFAULTS = {
     "confirm": True,
     "max_steps": 30,
     "auto_fix_rounds": 3,
-    "timeout": 120,
+    "timeout": 600,
     "voice": True,
     "tts": True,
     "voice_lang": "ru",
