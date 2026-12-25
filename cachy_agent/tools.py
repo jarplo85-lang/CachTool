@@ -9,6 +9,7 @@ import shutil
 import signal
 import subprocess
 import tempfile
+import time
 from pathlib import Path
 
 from . import ui, web
@@ -646,6 +647,31 @@ def _no_ui_hint():
     )
 
 
+GAME_WINDOW_PATTERNS = (
+    "Undertale", "UNDERTALE", "DELTARUNE", "Deltarune", "Steam", "steam",
+    "Proton", "wine",
+)
+
+
+def _focus_game_window():
+    """Переключить окно игры на передний план (X11, xdotool)."""
+    if not (os.environ.get("DISPLAY") and shutil.which("xdotool")):
+        return False
+    for pattern in GAME_WINDOW_PATTERNS:
+        code, out, _ = _run_proc(
+            ["xdotool", "search", "--onlyvisible", "--name", pattern]
+        )
+        if code != 0 or not out:
+            continue
+        wid = out.splitlines()[0].strip()
+        code, _, _ = _run_proc(["xdotool", "windowactivate", "--sync", wid], timeout=5)
+        if code == 0:
+            _run_proc(["xdotool", "windowfocus", wid], timeout=5)
+            time.sleep(0.15)
+            return True
+    return False
+
+
 MOUSE_BUTTONS_XDO = {"left": "1", "middle": "2", "right": "3"}
 MOUSE_BUTTONS_YDO = {"left": "0xC0", "right": "0xC1", "middle": "0xC2"}
 
@@ -717,6 +743,8 @@ def mouse(agent, args):
     _show("mouse", desc)
     if not agent.approve(desc + "?"):
         return "Отменено пользователем: действие с мышью не выполнено."
+    if agent.is_game():
+        _focus_game_window()
     code, out, err = _run_proc(argv)
     if code != 0:
         raise ToolError(err or out or "команда управления мышью не сработала")
@@ -773,6 +801,8 @@ def keyboard(agent, args):
     _show("keyboard", desc)
     if not agent.approve(desc + "?"):
         return "Отменено пользователем: ввод с клавиатуры не выполнен."
+    if agent.is_game():
+        _focus_game_window()
     code, out, err = _run_proc(argv)
     if code != 0:
         raise ToolError(err or out or "команда ввода с клавиатуры не сработала")
